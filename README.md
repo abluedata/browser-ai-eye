@@ -1,5 +1,28 @@
 # AI Eye
 
+## 功能演示
+
+全片 2 分 19 秒，配有中文字幕。点击播放器的扬声器可以听中文口播。
+
+https://github.com/user-attachments/assets/4d7aa151-0ea4-4e1a-aa09-e9539921cbbe
+
+从演示台账里的一条供应商记录出发，看侧栏怎样识别截图、让 Pi 读取项目 SQL，再切到 Codex 继续排查。画面实录自 Chrome 侧栏、Pi 和 Codex，使用虚构台账和本机模拟模型，MCP 实际读取了演示项目的 SQL 文件。[下载 MP4](docs/media/demo-0.5.0-zh.mp4?raw=1) · [中文字幕](docs/media/demo-0.5.0-zh.vtt) · [实际效果](#实际效果) · [技术架构](#技术架构)
+
+<details>
+<summary>按时间查找功能</summary>
+
+| 时间 | 操作 |
+| --- | --- |
+| 00:08 | 安装连接器、加载浏览器扩展，搜索并用键盘选中已有会话 |
+| 00:31 | 截取当前标签页，框选表头和数据行，键盘裁剪、还原、撤销移除及切换识别语言 |
+| 00:50 | 用纯文本模型接收 OCR，通过 MCP 读取 SQL，核对识别文字、复制代码并追问 |
+| 01:12 | 恢复 Pi 历史并翻页，定位当前会话，切换 Codex，粘贴截图并恢复已保存的线程 |
+| 01:42 | 切换会话并找回截图草稿，在第二个窗口独立选择项目 |
+| 01:53 | 识别失败后更换截图重试，停止正在生成的回答 |
+| 02:09 | 调整字号和深浅色，确认断开，通过 Pi 配对码重连并恢复对话 |
+
+</details>
+
 AI Eye 是 Chrome 和 Edge 的侧栏扩展。它把当前标签页的截图识别成文字，送入你选中的本机 **Pi 或 Codex 会话**。例如，在浏览器里的远程桌面（VNC）框选一条数据库报错，就可以接着问“这条报错对应项目里的哪段 SQL？请给出文件路径和行号。”
 
 **0.5.0 新增历史会话还原。** 点击会话即可看到 Pi 当前分支或 Codex 所选线程中保存的问答，包括之前从终端、客户端和浏览器发起的对话。打开时定位到最新一轮，默认读取最近 20 轮，向上点击 **加载更早的对话** 可继续翻阅。
@@ -56,9 +79,45 @@ AI Eye 是 Chrome 和 Edge 的侧栏扩展。它把当前标签页的截图识�
 
 用 `Tab` / `Shift+Tab` 可在控件间移动。焦点移到截图预览后按 `Enter` 可打开键盘裁剪。顶部的 **Aa** 按钮可以调整并记住阅读字号。
 
-## 数据如何流动
+## 实际效果
 
-扩展通过 Native Messaging 查找本机会话，通过绑定到 `127.0.0.1` 的端口和临时密钥读取历史、发送问题。OCR 引擎和语言包随扩展提供。截图在浏览器里处理，进入会话的是问题和带有 `[IMAGE OCR TEXT]` 标记的识别文字。
+演示台账中的 `TEST-482` 标记为已停用。Pi 读取了项目里的 `supplier.sql`，指出第 3 行只保留 `id_del = 0` 的记录。下图并排展示了这次操作的页面和侧栏回答。
+
+![左侧为供应商台账，右侧为 Pi 通过 MCP 读取 SQL 后给出的过滤原因和代码](docs/media/screenshot-workflow.webp)
+
+选择会话、确认截图发送范围，以及重新打开 Codex 线程后的界面。展开历史提问中的“截图识别文字”，就能核对当时发送的字段与编号。
+
+![三张真实侧栏截图，分别展示本机会话搜索、裁剪后的待发问题，以及 Codex 恢复的问答和 OCR 文字](docs/media/screenshot-sessions.webp)
+
+## 技术架构
+
+侧栏先通过 Native Messaging 查找或打开本机会话。选定会话后，侧栏使用连接器交回的端口和临时密钥，直接访问该会话的本机 HTTP 接口。
+
+```mermaid
+flowchart TD
+    input["当前标签页或剪贴板"] --> panel["Chrome / Edge 侧栏"]
+    panel -->|裁剪后的截图| ocr["OCR Worker · Tesseract / WASM"]
+    ocr -->|识别文字| panel
+    panel -->|搜索、打开会话| worker["扩展 Service Worker"]
+    worker <-->|Native Messaging| host["Node.js 本机连接器"]
+    host -.->|定位或启动| bridge["所选会话的 HTTP 接口"]
+    panel <-->|问答、历史、停止| bridge
+    bridge --> pi["Pi 扩展"]
+    bridge --> codex["Codex 适配器"]
+    pi --> runtime["会话的模型、项目文件和 MCP 工具"]
+    codex -->|本机 app-server| runtime
+```
+
+| 组件 | 在一次排查中做什么 | 代码入口 |
+| --- | --- | --- |
+| 浏览器侧栏与 OCR | 通过 `activeTab` 截取可见区域，也可接收粘贴的图片。Worker 用扩展自带的语言包识字，侧栏发送问题和识别文字。 | [侧栏](chrome/panel.js) · [OCR Worker](chrome/ocr-worker.js) |
+| 本机连接器 | 接收扩展的 `list`、`open` 请求，查找 Pi 进程、会话文件和 Codex 线程，返回所选会话的连接信息。 | [扩展后台](chrome/worker.js) · [会话管理](host/sessions.mjs) |
+| Pi | 在线会话复用原进程，存档会话从原项目目录以 RPC 模式恢复。Pi 扩展接收提问，历史读取沿当前会话分支进行。 | [Pi 会话恢复](host/pi.mjs) · [会话桥接](pi/bridge.ts) |
+| Codex | 优先经本机 Unix socket 连接共享 app-server，也可启动 stdio app-server。按线程 ID 恢复对话，用 `turn/start` 追问，并分页读取该线程的历史。 | [app-server 客户端](host/codex-client.mjs) · [线程适配](host/codex.mjs) · [历史读取](host/codex-history.mjs) |
+
+### 数据如何流动
+
+会话接口绑定到 `127.0.0.1`。侧栏通过 `/state` 查看进度、`/history` 读取历史，向 `/question` 提问，也可以通过 `/cancel` 停止当前由浏览器发起的回答。截图在浏览器里处理，进入会话的是问题和带有 `[IMAGE OCR TEXT]` 标记的识别文字。[本机 HTTP 接口](pi/http.ts)
 
 模型由所选的 Pi 或 Codex 会话决定。如果会话使用远端模型，代理会按照原有配置把问题、识别文字和所需上下文发给模型服务。要让推理也在本机进行，请在代理会话中选择本地模型。
 
