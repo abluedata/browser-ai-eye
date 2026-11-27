@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "AI Eye · 本机会话",
+  "version": "0.5.0",
+  "description": "截取当前标签页，在选定的本机 Pi 或 Codex 会话中分析截图和项目代码。",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "sidePanel", "storage", "nativeMessaging"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "icons": {
+    "16": "icons/ai-eye-16.png",
+    "24": "icons/ai-eye-24.png",
+    "32": "icons/ai-eye-32.png",
+    "48": "icons/ai-eye-48.png",
+    "128": "icons/ai-eye-128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/ai-eye-16.png",
+      "24": "icons/ai-eye-24.png",
+      "32": "icons/ai-eye-32.png",
+      "48": "icons/ai-eye-48.png",
+      "128": "icons/ai-eye-128.png"
+    },
+    "default_title": "用 AI Eye 查看当前页"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:*; img-src 'self' data:"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+U",
+        "mac": "Alt+Shift+U"
+      }
+    }
+  }
+}

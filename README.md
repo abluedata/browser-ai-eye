@@ -7,17 +7,17 @@ AI Eye 是 Chrome 和 Edge 的侧栏扩展。它把当前标签页的截图识�
 ## 一句话让 AI 助手安装
 
 ```text
-请按 https://github.com/abluedata/browser-ai-eye#安装 的步骤，用我电脑上的 AI Eye 完整源码把插件装到我使用的 Chrome 或 Edge，接入本机 Pi 或 Codex，并验证侧栏能找到我的会话。
+请从 https://github.com/abluedata/browser-ai-eye 克隆 AI Eye，按 README 的安装步骤把插件装到我使用的 Chrome 或 Edge，接入本机 Pi 或 Codex，并验证侧栏能找到我的会话。
 ```
 
 ## 安装
 
-此次公开的是 0.5.0 使用说明和仓库许可证。安装需要完整的 AI Eye 源码，请从包含 `package.json`、`chrome/`、`host/` 和 `pi/` 的目录运行以下命令。
-
-1. **准备环境。** 在 macOS 或 Linux 上安装 Node.js 24 或以上版本（含 npm），使用 Chrome 116 或以上版本，或支持侧栏的 Microsoft Edge。本机至少要有一个已经配置好的代理命令 `pi` 或 `codex`。
-2. **注册本机会话连接器。** 在源码根目录执行以下命令，安装脚本会为当前系统用户注册浏览器所需的 Native Messaging 连接器。
+1. **准备环境。** 在 macOS 或 Linux 上准备 Git 和 Node.js 24 或以上版本（含 npm），使用 Chrome 116 或以上版本，或支持侧栏的 Microsoft Edge。本机至少要有一个已经配置好的代理命令 `pi` 或 `codex`。
+2. **克隆仓库并注册本机会话连接器。** 在希望保留源码的位置运行以下命令。连接器会从这个目录启动。如果已有源码，请在仓库根目录执行最后两条命令。
 
    ```sh
+   git clone https://github.com/abluedata/browser-ai-eye.git
+   cd browser-ai-eye
    npm ci
    npm run install:host
    ```
@@ -25,7 +25,7 @@ AI Eye 是 Chrome 和 Edge 的侧栏扩展。它把当前标签页的截图识�
 3. **接入所用的代理。** 使用 Pi 时，在同一目录执行 `pi install "$PWD"`，然后在已打开的 Pi 会话中执行一次 `/reload`。使用 Codex 时，先确认能在目标项目中通过 Codex CLI 开始或恢复会话，连接器会按所选线程 ID 接入。
 4. **加载浏览器扩展。** 打开 `chrome://extensions` 或 `edge://extensions`，启用 **开发者模式**，点击 **加载已解压的扩展程序**，选择源码下的 `chrome/` 目录。在要截图的标签页点击工具栏中的 **AI Eye** 打开侧栏。
 
-升级已有安装时，在扩展管理页重新加载 AI Eye，再打开侧栏。正在运行的 Pi 终端需要再执行一次 `/reload`。
+升级已有安装时，在原仓库目录运行 `git pull --ff-only` 和 `npm ci`，再到扩展管理页重新加载 AI Eye。正在运行的 Pi 终端需要执行一次 `/reload`。
 
 ## 从截图追到项目代码
 
@@ -82,4 +82,4 @@ AI Eye 是 Chrome 和 Edge 的侧栏扩展。它把当前标签页的截图识�
 | `npm run test:sessions` | 使用 Chrome、Pi 和 Codex 验证会话选择、历史翻页、截图问答和重新连接 |
 | `AI_EYE_TEST_BROWSER=msedge npm run test:sessions` | 使用已安装的 Edge 执行同一套会话测试 |
 
-仓库采用 [Apache License 2.0](LICENSE)。完整源码中的 `chrome/vendor/ocr/SOURCES.md` 列出了 OCR 组件和语言包的来源。
+仓库采用 [Apache License 2.0](LICENSE)。第三方组件与语言包的出处见 [OCR 资源说明](chrome/vendor/ocr/SOURCES.md)。

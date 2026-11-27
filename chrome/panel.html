@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Eye · 本机会话</title>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="icons/ai-eye-32.png"
+    />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <div class="brand">
+          <img src="icons/ai-eye-128.png" width="28" height="28" alt="" />
+          <strong>AI Eye</strong>
+        </div>
+        <div class="header-actions">
+          <span id="connection" class="status">未连接</span>
+          <div class="font-control">
+            <button
+              type="button"
+              id="font-toggle"
+              class="quiet font-toggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="font-menu"
+              title="调整字号"
+            >
+              Aa
+            </button>
+            <div
+              id="font-menu"
+              class="font-menu"
+              role="group"
+              aria-label="字号大小"
+              hidden
+            >
+              <button
+                type="button"
+                class="font-opt"
+                data-size="sm"
+                aria-pressed="false"
+              >
+                <span>小</span><small>13</small>
+              </button>
+              <button
+                type="button"
+                class="font-opt is-active"
+                data-size="md"
+                aria-pressed="true"
+              >
+                <span>标准</span><small>15</small>
+              </button>
+              <button
+                type="button"
+                class="font-opt"
+                data-size="lg"
+                aria-pressed="false"
+              >
+                <span>大</span><small>17</small>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="setup">
+      <div class="setup-inner">
+        <div class="picker-heading">
+          <h1>选择本机会话</h1>
+          <button type="button" id="picker-back" class="quiet" hidden>
+            返回对话
+          </button>
+        </div>
+        <div class="picker-source" role="group" aria-label="会话来源">
+          <button type="button" data-agent="pi" aria-pressed="true">Pi</button>
+          <button type="button" data-agent="codex" aria-pressed="false">
+            Codex
+          </button>
+        </div>
+        <div class="picker-search">
+          <label class="sr" for="session-search">搜索本机会话</label>
+          <input
+            id="session-search"
+            type="search"
+            maxlength="500"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="搜索标题、项目路径或会话 ID"
+          />
+          <button type="button" id="session-refresh">刷新</button>
+        </div>
+        <div class="picker-summary">
+          <span id="session-count" role="status" aria-live="polite"></span>
+          <button type="button" id="session-locate" class="quiet" hidden>
+            定位当前
+          </button>
+        </div>
+        <div id="session-results" role="group" aria-label="搜索结果"></div>
+        <button type="button" id="session-more" hidden>更多会话</button>
+        <p id="picker-error" class="error" role="alert"></p>
+        <p id="host-help" class="setup-lead" hidden>
+          在 AI Eye 项目目录执行 <code>npm ci</code> 和
+          <code>npm run install:host</code>，再点刷新。
+        </p>
+        <div id="manual-pair">
+          <form id="pair-form">
+            <label for="pair-code">使用 Pi 终端的 /ai-eye 配对码</label>
+            <input
+              id="pair-code"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="粘贴配对码（端口.密钥）"
+              aria-describedby="pair-error"
+              required
+            />
+            <button id="pair-submit" class="primary" type="submit">
+              <span>连接会话</span><span aria-hidden="true">↗</span>
+            </button>
+          </form>
+          <p id="pair-error" class="error" role="alert"></p>
+        </div>
+      </div>
+    </main>
+
+    <main id="workspace" hidden>
+      <section class="session" aria-label="当前工作会话">
+        <div class="session-inner">
+          <div class="session-meta">
+            <h2 id="project"></h2>
+            <p id="session-title" hidden></p>
+            <div class="session-sub">
+              <p id="model"></p>
+              <span id="session-mode" class="mode-pill" hidden></span>
+            </div>
+          </div>
+          <button type="button" id="switch-session" title="选择本机会话">
+            切换会话
+          </button>
+          <button type="button" id="disconnect" class="quiet">断开</button>
+        </div>
+      </section>
+
+      <div class="thread-wrap">
+        <section id="thread" aria-label="会话消息" tabindex="-1">
+          <div id="history-tools" hidden>
+            <small id="history-note" role="status"></small>
+            <button type="button" id="history-more" class="quiet" hidden>
+              加载更早的对话
+            </button>
+          </div>
+          <div id="messages"></div>
+        </section>
+        <button type="button" id="jump-bottom" class="jump-bottom" hidden>
+          回到底部 ↓
+        </button>
+      </div>
+
+      <section class="compose" aria-label="提问与截图">
+        <div class="compose-inner">
+          <div id="attachment-undo" class="undo-banner" hidden>
+            <span>已移除截图</span>
+            <button type="button" id="restore-removed" class="quiet">
+              撤销
+            </button>
+          </div>
+
+          <div id="attachment" class="attachment-card" hidden>
+            <div
+              id="preview"
+              tabindex="0"
+              role="group"
+              aria-label="待发送截图预览，拖动框选局部或按 Enter 打开键盘裁剪"
+            >
+              <img
+                id="shot"
+                draggable="false"
+                alt="待发送的截图，拖动框选可裁剪"
+              />
+              <span id="selection" hidden
+                ><span id="selection-size" class="selection-size"></span
+              ></span>
+            </div>
+            <div class="attachment-meta">
+              <div class="attachment-head">
+                <strong id="shot-title">待发送截图</strong>
+                <div class="attachment-actions">
+                  <button type="button" id="undo" class="quiet" hidden>
+                    还原
+                  </button>
+                  <button type="button" id="remove" class="quiet">移除</button>
+                </div>
+              </div>
+              <div class="attachment-sub">
+                <span id="image-mode" class="read-mode"></span>
+                <select
+                  id="ocr-language"
+                  aria-label="截图识别语言"
+                  title="截图识别语言"
+                >
+                  <option value="chi_sim+eng">简中 + 英文</option>
+                  <option value="chi_tra+eng">繁中 + 英文</option>
+                  <option value="eng">英文</option>
+                </select>
+                <small id="size"></small>
+              </div>
+            </div>
+            <div id="crop-bar" class="crop-bar" hidden>
+              <div class="crop-fields">
+                <label>
+                  <span>左%</span>
+                  <input
+                    id="crop-x"
+                    type="number"
+                    min="0"
+                    max="90"
+                    step="5"
+                    value="10"
+                  />
+                </label>
+                <label>
+                  <span>上%</span>
+                  <input
+                    id="crop-y"
+                    type="number"
+                    min="0"
+                    max="90"
+                    step="5"
+                    value="10"
+                  />
+                </label>
+                <label>
+                  <span>宽%</span>
+                  <input
+                    id="crop-w"
+                    type="number"
+                    min="10"
+                    max="100"
+                    step="5"
+                    value="80"
+                  />
+                </label>
+                <label>
+                  <span>高%</span>
+                  <input
+                    id="crop-h"
+                    type="number"
+                    min="10"
+                    max="100"
+                    step="5"
+                    value="80"
+                  />
+                </label>
+              </div>
+              <div class="crop-actions">
+                <button type="button" id="crop-apply" class="primary">
+                  应用裁剪
+                </button>
+                <button type="button" id="crop-cancel" class="quiet">
+                  取消
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <form id="ask-form">
+            <label class="sr" for="question">向当前工作会话提问</label>
+            <textarea
+              id="question"
+              aria-describedby="composer-hint error"
+              rows="1"
+              maxlength="12000"
+              placeholder="询问画面，或结合项目代码排查…"
+            ></textarea>
+            <div class="tools">
+              <button type="button" id="capture" class="tool-btn">
+                <span class="focus-icon" aria-hidden="true"></span
+                ><span id="capture-label">截取当前页</span>
+              </button>
+              <div class="tools-end">
+                <button
+                  type="button"
+                  id="stop"
+                  class="tool-btn stop-btn"
+                  hidden
+                >
+                  停止
+                </button>
+                <button class="primary" type="submit" id="send">发送 ↑</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="compose-foot">
+            <small id="composer-hint"></small>
+          </div>
+
+          <div id="error-bar" class="error-bar" hidden>
+            <p id="error" class="error" role="alert"></p>
+            <div class="error-actions">
+              <button
+                type="button"
+                id="error-action"
+                class="error-action"
+                hidden
+              ></button>
+              <button
+                type="button"
+                id="error-action-alt"
+                class="error-action quiet"
+                hidden
+              ></button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div
+      id="live-status"
+      class="sr"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    ></div>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>
