@@ -107,6 +107,12 @@ test('formatProjectName and shortcutHints handle paths and OS labels', () => {
   assert.equal(formatProjectName('/'), '/')
   assert.equal(shortcutHints(true).capture, 'Option+Shift+S')
   assert.equal(shortcutHints(false).capture, 'Alt+Shift+S')
+  const windows = shortcutHints(false, true)
+  assert.equal(windows.capture, 'Alt+C')
+  assert.equal(windows.captureCompact, 'Alt+C')
+  assert.equal(windows.captureKey, 'Alt+C')
+  assert.equal(windows.search, 'Alt+K')
+  assert.equal(windows.searchKey, 'Alt+K')
 })
 
 test('normalizeFontSize validates preset keys and falls back to default', () => {

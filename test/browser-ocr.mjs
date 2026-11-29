@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core'
 const root = fileURLToPath(new URL('../chrome', import.meta.url))
 const bodies = []
 let state = {
+  sessionId: 'ocr-fixture',
   project: '/test',
   model: 'vision fixture',
   provider: 'fixture',
@@ -29,7 +30,7 @@ await once(server, 'listening')
 let ctx
 try {
   ctx = await chromium.launchPersistentContext('', {
-    channel: 'chrome',
+    channel: process.env.AI_EYE_TEST_BROWSER || 'chrome',
     headless: true,
     ignoreDefaultArgs: ['--disable-extensions'],
     args: [
@@ -48,9 +49,13 @@ try {
     return route.abort()
   })
   await page.goto(new URL('panel.html', sw.url()).href)
-  await page.fill('#pair-code', server.address().port + '.' + 'a'.repeat(32))
-  await page.locator('#pair-code').press('Enter')
-  await page.locator('#workspace:not([hidden])').waitFor()
+  async function pair() {
+    const code = page.locator('#pair-code')
+    await code.fill(server.address().port + '.' + 'a'.repeat(32))
+    await code.press('Enter')
+    await page.locator('#workspace:not([hidden])').waitFor()
+  }
+  await pair()
   const png = await readFile(
     new URL('./fixtures/supplier-table.png', import.meta.url),
     'base64'
@@ -115,8 +120,67 @@ try {
   assert.match(await page.locator('#error').innerText(), /未识别到文字/)
   assert.equal(bodies.length, 3)
   assert.equal(await page.locator('#question').inputValue(), '这行是什么')
+
+  const question = page.locator('#question')
+  const send = page.locator('#send')
+  const capture = page.locator('#capture')
+  const error = page.locator('#error')
+  const shot = page.locator('#shot')
+  const blockedShot = page.getByText('上一张截图（待替换）', { exact: true })
+  await page.locator('#send:enabled').waitFor()
+  const priorImage = await shot.getAttribute('src')
+  const otherTab = await ctx.newPage()
+  await otherTab.goto(`http://127.0.0.1:${server.address().port}/`)
+  await otherTab.bringToFront()
+  await capture.click()
+  await error.filter({ hasText: '截图失败' }).waitFor()
+  assert.equal(await send.isDisabled(), true)
+  assert.equal(await shot.getAttribute('src'), priorImage)
+  await question.press('Enter')
+  await question.press('Control+Enter')
+  assert.equal(await question.inputValue(), '这行是什么')
+  assert.equal(bodies.length, 3)
+
+  await page.locator('#preview').press('Enter')
+  await page.locator('#crop-apply').click()
+  const restoreOriginal = page.locator('#undo')
+  await restoreOriginal.waitFor()
+  assert.equal(await send.isDisabled(), true)
+  await restoreOriginal.click()
+  await restoreOriginal.waitFor({ state: 'hidden' })
+  assert.equal(await send.isDisabled(), true)
+
+  await page.locator('#remove').click()
+  assert.equal(await send.isEnabled(), true)
+  await page.locator('#restore-removed').click()
+  await blockedShot.waitFor()
+  assert.equal(await send.isDisabled(), true)
+
+  const switchSession = page.locator('#switch-session')
+  await switchSession.click()
+  state.sessionId = 'other-fixture'
+  await pair()
+  assert.equal(await question.inputValue(), '')
+  await switchSession.click()
+  state.sessionId = 'ocr-fixture'
+  await pair()
+  await blockedShot.waitFor()
+  assert.equal(await question.inputValue(), '这行是什么')
+  assert.equal(await send.isDisabled(), true)
+
+  await capture.click()
+  await error.filter({ hasText: '截图失败' }).waitFor()
+  await paste(png)
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(await error.textContent(), '')
+  assert.equal(await question.inputValue(), '这行是什么')
+  await question.press('Enter')
+  await page.locator('#attachment').waitFor({ state: 'hidden' })
+  assert.equal(bodies.length, 4)
+  assert.equal(bodies.at(-1).question.split('\n', 1)[0], '这行是什么')
+  assert.match(bodies.at(-1).question, /TEST[-– ]?482/i)
   console.log(
-    'PASS browser worker OCR, current/legacy text-only wire format, blank image retains draft'
+    'PASS browser worker OCR, current/legacy text-only wire format, draft recovery and capture failure blocks old image'
   )
 } finally {
   await ctx?.close()

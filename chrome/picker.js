@@ -1,3 +1,5 @@
+import { createPiSetup } from './pi-setup.js'
+
 const $ = (id) => document.getElementById(id)
 
 async function request(payload) {
@@ -22,28 +24,44 @@ export function createPicker({ current, connect, back }) {
   const search = $('session-search')
   const list = $('session-results')
   const sources = [...document.querySelectorAll('[data-agent]')]
+  const piSetup = createPiSetup({
+    request,
+    start: connectTo,
+    perform,
+    clearError,
+    report
+  })
 
   function source(value) {
     agent = value
     for (const el of sources)
       el.setAttribute('aria-pressed', String(el.dataset.agent === agent))
     $('manual-pair').hidden = agent !== 'pi'
+    piSetup.show(agent === 'pi')
     $('session-locate').hidden =
       !current()?.sessionId || current()?.agent !== agent
   }
 
+  function clearError() {
+    $('picker-error').textContent = ''
+    $('host-help').hidden = true
+  }
+  function report(error) {
+    $('picker-error').textContent = error.message
+    $('host-help').hidden = !error.hostUnavailable
+  }
   function invalidate() {
     clearTimeout(timer)
     generation++
     next = null
     list.replaceChildren()
     $('session-more').hidden = true
-    $('picker-error').textContent = ''
-    $('host-help').hidden = true
+    clearError()
     $('session-count').textContent = '正在查找会话…'
   }
   function lock(locked) {
     opening = locked
+    piSetup.lock(locked)
     for (const el of [
       ...sources,
       search,
@@ -56,30 +74,34 @@ export function createPicker({ current, connect, back }) {
       el.disabled = locked
     for (const el of list.children) el.disabled = locked
   }
-  async function select(row) {
+  async function perform(action, message) {
     if (opening) return
     lock(true)
-    $('picker-error').textContent = ''
-    $('session-count').textContent = '正在连接所选会话…'
+    clearError()
+    const count = $('session-count')
+    const previous = count.textContent
+    if (message) count.textContent = message
+    let focus
     try {
-      const target = await request({
-        op: 'open',
-        agent,
-        id: row.id,
-        project: row.project
-      })
-      await connect(target)
-    } catch (e) {
-      $('session-count').textContent = ''
-      $('picker-error').textContent = e.message
-      $('host-help').hidden = !e.hostUnavailable
+      focus = await action()
+    } catch (error) {
+      report(error)
     } finally {
+      if (message && count.textContent === message) count.textContent = previous
       lock(false)
+      focus?.focus()
     }
+  }
+  function connectTo(payload) {
+    return perform(
+      async () => connect(await request({ agent, ...payload })),
+      payload.op === 'open' ? '正在连接所选会话…' : ''
+    )
   }
   function item(row) {
     const btn = document.createElement('button')
     btn.type = 'button'
+    btn.disabled = opening
     btn.className = 'session-row'
     btn.dataset.session = row.id
     const title = document.createElement('strong')
@@ -108,7 +130,7 @@ export function createPicker({ current, connect, back }) {
       .join(' · ')
     btn.title = [title.textContent, project.textContent, row.id].join('\n')
     btn.append(title, project, detail)
-    btn.onclick = () => select(row)
+    btn.onclick = () => connectTo({ op: 'open', id: row.id, project: row.project })
     return btn
   }
   async function load({ append = false, refresh = false } = {}) {
@@ -133,13 +155,14 @@ export function createPicker({ current, connect, back }) {
         ? '共 ' + page.total + ' 个会话'
         : search.value.trim()
           ? '没有匹配的会话'
-          : '未找到本机' + (agent === 'pi' ? ' Pi ' : ' Codex ') + '会话'
+          : agent === 'pi'
+            ? '暂无 Pi 会话，可在上方新建'
+            : '未找到本机 Codex 会话'
       if (append) buttons[0]?.focus()
     } catch (e) {
       if (seq !== generation) return
       $('session-count').textContent = ''
-      $('picker-error').textContent = e.message
-      $('host-help').hidden = !e.hostUnavailable
+      report(e)
     } finally {
       if (seq === generation) $('session-more').disabled = false
     }
@@ -172,6 +195,10 @@ export function createPicker({ current, connect, back }) {
       opening
     )
       return
+    if (e.key === 'Escape' && piSetup.close(true)) {
+      e.preventDefault()
+      return
+    }
     if (e.key === 'Escape' && !$('picker-back').hidden) {
       e.preventDefault()
       back()
@@ -215,6 +242,7 @@ export function createPicker({ current, connect, back }) {
       }
     },
     reset() {
+      piSetup.close()
       invalidate()
     }
   }

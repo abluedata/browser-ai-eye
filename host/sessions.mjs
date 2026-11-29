@@ -1,13 +1,19 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { listPiFiles, searchSessions } from './catalog.mjs'
 import { connectCodex } from './codex-client.mjs'
 import { listCodex, openCodex } from './codex.mjs'
-import { openPi } from './pi.mjs'
+import { createPi, openPi, piLocations, piProject, piProviderDir } from './pi.mjs'
+import {
+  listProviders,
+  publicProvider,
+  readProvider,
+  saveProvider
+} from '../pi/providers.mjs'
 import { livePiSessions } from '../pi/registry.ts'
 
+const piKey = (row) => JSON.stringify([row.project, row.id])
+
 export function sessionService() {
-  const piCache = new Map()
+  const piCaches = new Map()
   const catalogs = new Map()
   const opening = new Map()
   const owned = new Map()
@@ -34,21 +40,22 @@ export function sessionService() {
   }
   async function readCatalog(agent) {
     if (agent === 'codex') return listCodex(await client())
-    const root =
-      process.env.PI_CODING_AGENT_SESSION_DIR ||
-      join(
-        process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
-        'sessions'
-      )
-    const [saved, live] = await Promise.all([
-      listPiFiles(root, piCache),
-      livePiSessions()
+    const [live, ...saved] = await Promise.all([
+      livePiSessions(),
+      ...piLocations().map(async (location) => {
+        const dir = location.sessionsDir
+        if (!piCaches.has(dir)) piCaches.set(dir, new Map())
+        const rows = await listPiFiles(dir, piCaches.get(dir))
+        return rows.map((row) => ({ ...row, ...location }))
+      })
     ])
-    const key = (row) => JSON.stringify([row.project, row.id])
-    const merged = new Map(saved.map((row) => [key(row), row]))
+    const merged = new Map()
+    for (const row of saved.flat())
+      if (!merged.has(piKey(row))) merged.set(piKey(row), row)
     for (const session of live) {
-      const record = merged.get(key(session))
-      merged.set(key(session), {
+      const key = piKey(session)
+      const record = merged.get(key)
+      merged.set(key, {
         ...record,
         ...session,
         title: session.title || record?.title,
@@ -100,6 +107,19 @@ export function sessionService() {
   }, 60000)
   cleanup.unref()
 
+  async function keep(key, endpoint) {
+    if (closed) {
+      await endpoint.close?.()
+      throw Error('连接器已关闭')
+    }
+    if (endpoint.close) {
+      owned.set(key, endpoint)
+      endpoint.child?.once('exit', () => {
+        if (owned.get(key) === endpoint) owned.delete(key)
+      })
+    }
+  }
+
   async function handle({
     op,
     agent,
@@ -107,8 +127,28 @@ export function sessionService() {
     offset = 0,
     id,
     project,
+    providerId,
+    provider,
     refresh = false
   }) {
+    if (agent === 'pi') {
+      if (op === 'options')
+        return {
+          project: piProject,
+          providers: (await listProviders(piProviderDir())).map(publicProvider)
+        }
+      if (op === 'save-provider') return saveProvider(piProviderDir(), provider)
+      if (op === 'create') {
+        const profile = providerId
+          ? await readProvider(piProviderDir(), providerId)
+          : undefined
+        const endpoint = await createPi(project, profile)
+        const { sessionId, project: cwd, title, port, token } = endpoint
+        await keep('pi:' + piKey({ project: cwd, id: sessionId }), endpoint)
+        catalogs.delete('pi')
+        return { agent, sessionId, project: cwd, title, port, token }
+      }
+    }
     if (!['pi', 'codex'].includes(agent) || !['list', 'open'].includes(op))
       throw Error('不支持的会话操作')
     if (
@@ -128,10 +168,7 @@ export function sessionService() {
     if (matching.length > 1) throw Error('存在同 ID 的会话，请按项目路径选择。')
     const row = matching[0]
     if (!row) throw Error('会话已移除或已归档，请刷新列表。')
-    const key =
-      agent === 'codex'
-        ? 'codex:' + row.id
-        : 'pi:' + JSON.stringify([row.project, row.id])
+    const key = agent === 'codex' ? 'codex:' + row.id : 'pi:' + piKey(row)
     if (!opening.has(key)) {
       const task = (async () => {
         let endpoint = owned.get(key)
@@ -140,16 +177,7 @@ export function sessionService() {
             agent === 'pi'
               ? await openPi(row)
               : await openCodex(await client(), id)
-          if (closed) {
-            await endpoint.close?.()
-            throw Error('连接器已关闭')
-          }
-          if (endpoint.close) {
-            owned.set(key, endpoint)
-            endpoint.child?.once('exit', () => {
-              if (owned.get(key) === endpoint) owned.delete(key)
-            })
-          }
+          await keep(key, endpoint)
         }
         return {
           agent,

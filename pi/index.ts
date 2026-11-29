@@ -4,9 +4,24 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 // Pi reloads TypeScript extension modules in place. Native ESM dependencies stay cached.
 import { startBridge } from './bridge.ts'
+import {
+  listProviders, providerId, readProvider, registerProvider
+} from './providers.mjs'
 import { publishPi } from './registry.ts'
 
-export default function aiEye(pi: ExtensionAPI) {
+export default async function aiEye(pi: ExtensionAPI) {
+  const providerNames = new Map<string, string>()
+  const directory = process.env.AI_EYE_PI_PROVIDERS
+  if (directory) {
+    const selected = process.env.AI_EYE_PI_PROVIDER_ID
+    const profiles = selected
+      ? [await readProvider(directory, selected)]
+      : await listProviders(directory)
+    for (const profile of profiles) {
+      registerProvider(pi, profile)
+      providerNames.set(providerId(profile.id), profile.name)
+    }
+  }
   let current: ExtensionContext
   let opening: ReturnType<typeof startBridge> | undefined
   let bridge: Awaited<ReturnType<typeof startBridge>> | undefined
@@ -24,6 +39,7 @@ export default function aiEye(pi: ExtensionAPI) {
       opening = (async () => {
         const endpoint = await startBridge({
           context: () => current,
+          providerName: (id: string) => providerNames.get(id) || id,
           send: (content) =>
             pi.sendUserMessage(content, { expandPromptTemplates: false })
         })

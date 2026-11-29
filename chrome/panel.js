@@ -28,7 +28,8 @@ const platformString =
   navigator.userAgent ||
   ''
 const isMac = /mac/i.test(platformString)
-const hints = shortcutHints(isMac)
+const isWindows = /windows|win32|win64/i.test(platformString)
+const hints = shortcutHints(isMac, isWindows)
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 let pair = null
@@ -45,6 +46,7 @@ let pendingSubmission = null
 
 let original = ''
 let picture = ''
+let pictureNeedsReplacement = false
 let pictureSeq = 0
 let removedShot = null
 let undoTimer = null
@@ -116,6 +118,7 @@ function openPicker() {
   picker.show()
 }
 $('switch-session').onclick = openPicker
+const reselectSession = { label: '重新选择会话', onClick: openPicker }
 
 async function activate(connection) {
   const data = await api(connection, '/state')
@@ -151,6 +154,7 @@ async function activate(connection) {
         question: $('question').value,
         picture,
         original,
+        pictureNeedsReplacement,
         retry,
         pendingSubmission
       })
@@ -168,7 +172,10 @@ async function activate(connection) {
       drafts.delete(identity(next))
       $('question').value = draft?.question || ''
       original = draft?.original || ''
-      await setPicture(draft?.picture || '', { keepOriginal: true })
+      await setPicture(draft?.picture || '', {
+        keepOriginal: true,
+        needsReplacement: draft?.pictureNeedsReplacement ?? false
+      })
       retry = draft?.retry || null
       pendingSubmission = draft?.pendingSubmission || null
     }
@@ -200,8 +207,11 @@ function announce(text) {
 }
 
 function applyShortcutCopy() {
+  $('switch-session').title = `选择本机会话（${hints.search}）`
+  $('switch-session').setAttribute('aria-keyshortcuts', hints.searchKey)
+  $('session-search').setAttribute('aria-keyshortcuts', hints.searchKey)
   $('capture').title = `截取当前页（${hints.capture}）`
-  $('capture').setAttribute('aria-keyshortcuts', 'Alt+Shift+S')
+  $('capture').setAttribute('aria-keyshortcuts', hints.captureKey)
   $('stop').title = `停止回答（${hints.stop}）`
   $('stop').setAttribute('aria-keyshortcuts', 'Escape')
   updateHint()
@@ -294,8 +304,10 @@ function updateHint() {
   } else if (recognizing) {
     $('composer-hint').textContent =
       '正在浏览器中识字，完成后交给' + agentName() + '…'
+  } else if (pictureNeedsReplacement) {
+    $('composer-hint').textContent = '请重新截图、粘贴新图或移除上一张截图后发送'
   } else if (state?.imageMode === null) {
-    $('composer-hint').textContent = '请先在 Pi 中使用 /model 选择模型后发送'
+    $('composer-hint').textContent = '请在 Pi 终端选择模型，或在侧栏配置供应商后新建会话'
   } else if (state?.busy && !active && !sending) {
     $('composer-hint').textContent = agentName() + ' 正在处理任务，完成后可发送'
   } else {
@@ -317,6 +329,7 @@ function buttons() {
     sending ||
     capturing ||
     picturePending ||
+    pictureNeedsReplacement ||
     state.imageMode === null ||
     !$('question').value.trim()
   $('send').textContent = recognizing
@@ -327,7 +340,7 @@ function buttons() {
 
   $('switch-session').disabled =
     sending || capturing || picturePending || stopping
-  $('capture').disabled = capturing || sending
+  $('capture').disabled = capturing || sending || picturePending
   $('capture-label').textContent = capturing ? '截取中…' : '截取当前页'
   $('ocr-language').disabled = sending
   updateHint()
@@ -843,7 +856,7 @@ function syncSessionHeader(data) {
   pill.textContent = hasModel ? '浏览器识字（OCR）' : '未选模型'
   pill.classList.toggle('is-warn', !hasModel)
   pill.hidden = false
-  const previewMode = hasModel ? '仅发送识别文字' : '请先在 Pi 中选择模型'
+  const previewMode = hasModel ? '仅发送识别文字' : '未选模型'
   if ($('image-mode').textContent !== previewMode) {
     $('image-mode').textContent = previewMode
   }
@@ -954,13 +967,10 @@ async function poll() {
     silentSync = true
     if (err.status === 401) {
       authExpired = true
-      status('配对已失效', false, { warn: true })
-      setError('当前连接已失效。请重新选择会话，或使用新的 Pi 配对码。', {
+      status('连接已失效', false, { warn: true })
+      setError('当前连接已失效，请重新选择会话。', {
         source: 'auth',
-        action: {
-          label: pair?.agent === 'codex' ? '重新选择' : '重新配对',
-          onClick: openRepair
-        }
+        action: reselectSession
       })
       buttons()
       return
@@ -970,10 +980,7 @@ async function poll() {
       setError(err.message, {
         source: 'poll',
         action: { label: '立即重连', onClick: () => poll() },
-        altAction: {
-          label: pair?.agent === 'codex' ? '重新选择' : '重新配对',
-          onClick: openRepair
-        }
+        altAction: reselectSession
       })
     }
     buttons()
@@ -1009,11 +1016,6 @@ function showChat(connection, { animate = true } = {}) {
   autoResizeQuestion()
   status('连接中…', false)
   buttons()
-}
-
-function openRepair() {
-  openPicker()
-  if (pair?.agent !== 'codex') $('pair-code').focus()
 }
 
 function clearUndoBanner() {
@@ -1082,9 +1084,18 @@ function openKeyboardCrop() {
   $('crop-x').focus()
 }
 
+function setPictureNeedsReplacement(value) {
+  pictureNeedsReplacement = value
+  $('shot-title').textContent = value
+    ? '上一张截图（待替换）'
+    : picture && picture !== original
+      ? '已框选局部'
+      : '待发送截图'
+}
+
 async function setPicture(
   url,
-  { keepOriginal = false, swap = false, seqOverride = null } = {}
+  { keepOriginal = false, swap = false, seqOverride = null, needsReplacement } = {}
 ) {
   const seq = seqOverride ?? ++pictureSeq
   retry = null
@@ -1101,7 +1112,7 @@ async function setPicture(
     $('undo').hidden = true
     $('shot').removeAttribute('src')
     $('size').textContent = ''
-    $('shot-title').textContent = '待发送截图'
+    setPictureNeedsReplacement(false)
     buttons()
     return true
   }
@@ -1128,8 +1139,8 @@ async function setPicture(
   if (!keepOriginal) original = url
   const isCropped = picture !== original
 
+  setPictureNeedsReplacement(needsReplacement ?? (keepOriginal && pictureNeedsReplacement))
   $('shot').src = url
-  $('shot-title').textContent = isCropped ? '已框选局部' : '待发送截图'
   $('size').textContent =
     probe.naturalWidth && probe.naturalHeight
       ? `${probe.naturalWidth} × ${probe.naturalHeight} · ${isCropped ? '可继续裁剪' : '拖动框选局部'}`
@@ -1228,7 +1239,8 @@ $('disconnect').onclick = async () => {
 
 $('remove').onclick = async () => {
   if (!picture) return
-  removedShot = { picture, original }
+  removedShot = { picture, original, needsReplacement: pictureNeedsReplacement }
+  if (pictureNeedsReplacement && errorSource === 'capture') setError('')
   await setPicture('')
   $('attachment-undo').hidden = false
   playOnce($('attachment-undo'), 'notice-enter')
@@ -1245,7 +1257,10 @@ $('restore-removed').onclick = async () => {
   const prevOriginal = original
   original = snapshot.original
   try {
-    await setPicture(snapshot.picture, { keepOriginal: true })
+    await setPicture(snapshot.picture, {
+      keepOriginal: true,
+      needsReplacement: snapshot.needsReplacement
+    })
     announce('已恢复截图')
     $('question').focus()
   } catch (err) {
@@ -1257,7 +1272,7 @@ $('restore-removed').onclick = async () => {
 $('undo').onclick = async () => {
   if (!original) return
   try {
-    await setPicture(original, { swap: true })
+    await setPicture(original, { keepOriginal: true, swap: true })
     announce('已还原原图')
     $('question').focus()
   } catch (err) {
@@ -1268,6 +1283,8 @@ $('undo').onclick = async () => {
 $('capture').onclick = async () => {
   const target = pair
   capturing = true
+  if (picture) setPictureNeedsReplacement(true)
+  if (removedShot) removedShot.needsReplacement = true
   buttons()
   if (errorSource === 'capture' || errorSource === 'paste') setError('')
   try {
@@ -1296,7 +1313,7 @@ $('capture').onclick = async () => {
         text.startsWith('当前页已切换') ||
         text.startsWith('无法解码')
           ? text
-          : '截图失败。请在目标标签页点击一次工具栏的 AI Eye 图标，再截取当前页。'
+          : `截图失败。请在目标标签页按 ${hints.openPanel} 或点击工具栏的 AI Eye，再截取当前页。`
       setError(msg, {
         source: 'capture',
         action: { label: '重试截图', onClick: () => $('capture').click() }
@@ -1426,6 +1443,7 @@ $('workspace').addEventListener('paste', async (e) => {
     if (editSeq !== pictureSeq) return
     const committed = await setPicture(dataUrl, { seqOverride: editSeq })
     if (committed) {
+      if (errorSource === 'capture') setError('')
       announce('已从剪贴板粘贴截图')
       $('question').focus()
     }
@@ -1527,25 +1545,20 @@ document.addEventListener('pointerdown', (e) => {
 })
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('font-menu').hidden && !e.isComposing) {
+  const shortcut = panelShortcut(e, e.target === $('question'), isWindows)
+  if (!shortcut) return
+  if (shortcut === 'escape' && !$('font-menu').hidden) {
     e.preventDefault()
     closeFontMenu(true)
     return
   }
-  if (
-    (e.ctrlKey || e.metaKey) &&
-    !e.shiftKey &&
-    !e.altKey &&
-    e.key.toLowerCase() === 'k' &&
-    !e.isComposing
-  ) {
+  if (shortcut === 'search') {
     e.preventDefault()
     if ($('setup').hidden) openPicker()
     else $('session-search').focus()
     return
   }
-  if (!pair || !$('setup').hidden || e.defaultPrevented) return
-  const shortcut = panelShortcut(e, e.target === $('question'))
+  if (!pair || !$('setup').hidden) return
   if (shortcut === 'send') {
     e.preventDefault()
     if (!e.repeat && !$('send').disabled) $('ask-form').requestSubmit()
@@ -1624,13 +1637,10 @@ $('ask-form').onsubmit = async (e) => {
     if (target === pair) {
       if (err.status === 401) {
         authExpired = true
-        status('配对已失效', false, { warn: true })
+        status('连接已失效', false, { warn: true })
         setError('当前连接已失效。请重新选择原会话以继续发送草稿。', {
           source: 'auth',
-          action: {
-            label: pair?.agent === 'codex' ? '重新选择' : '重新配对',
-            onClick: openRepair
-          }
+          action: reselectSession
         })
       } else if (err.network) {
         pendingSubmission = { id, question, image }
@@ -1640,10 +1650,7 @@ $('ask-form').onsubmit = async (e) => {
             label: '重试发送',
             onClick: () => $('ask-form').requestSubmit()
           },
-          altAction: {
-            label: pair?.agent === 'codex' ? '重新选择' : '重新配对',
-            onClick: openRepair
-          }
+          altAction: reselectSession
         })
       } else {
         setError(err.message, { source: 'submit' })
@@ -1672,14 +1679,7 @@ $('stop').onclick = async () => {
     buttons()
     setError(err.message, {
       source: 'submit',
-      ...(err.network
-        ? {
-            altAction: {
-              label: pair?.agent === 'codex' ? '重新选择' : '重新配对',
-              onClick: openRepair
-            }
-          }
-        : {})
+      altAction: err.network ? reselectSession : null
     })
   }
 }

@@ -11,7 +11,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     sender.id !== chrome.runtime.id ||
     sender.url !== chrome.runtime.getURL('panel.html') ||
     message?.type !== 'session-picker' ||
-    !['list', 'open'].includes(message.op)
+    (!['list', 'open'].includes(message.op) &&
+      !(message.agent === 'pi' &&
+        ['options', 'save-provider', 'create'].includes(message.op)))
   )
     return
   if (!host) {
@@ -48,6 +50,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       refresh: message.refresh,
       id: message.id,
       project: message.project,
+      provider: message.provider,
+      providerId: message.providerId,
       requestId
     })
   } catch {

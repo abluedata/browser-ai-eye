@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Eye · 本机会话",
   "version": "0.5.0",
-  "description": "截取当前标签页，在选定的本机 Pi 或 Codex 会话中分析截图和项目代码。",
+  "description": "截取当前标签页，通过项目内置 Pi 或本机 Codex 分析截图和项目代码。",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "sidePanel", "storage", "nativeMessaging"],
   "host_permissions": ["http://127.0.0.1/*"],
@@ -36,6 +36,7 @@
     "_execute_action": {
       "suggested_key": {
         "default": "Alt+Shift+U",
+        "windows": "Alt+U",
         "mac": "Alt+Shift+U"
       }
     }

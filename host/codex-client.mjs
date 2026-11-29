@@ -1,17 +1,16 @@
 import WebSocket from 'ws'
 import { connect } from 'node:net'
-import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { spawnAgent } from './process.mjs'
 
-export async function connectCodex() {
+async function connectSharedCodex() {
   const home = process.env.CODEX_HOME || join(homedir(), '.codex')
   const socket = join(home, 'app-server-control', 'app-server-control.sock')
   // Connect to the resolved path because macOS limits the length of Unix socket addresses.
-  let ws
   try {
     const endpoint = await realpath(socket)
     const candidate = new WebSocket('ws://localhost/', {
@@ -27,10 +26,15 @@ export async function connectCodex() {
       perMessageDeflate: false
     })
     await once(candidate, 'open')
-    ws = candidate
+    return candidate
   } catch (error) {
     if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
   }
+}
+
+export async function connectCodex() {
+  // Node exposes named pipes on Windows, while Codex uses a Unix socket.
+  const ws = process.platform === 'win32' ? null : await connectSharedCodex()
   const rpc = new EventEmitter()
   const pending = new Map()
   let serial = 0
@@ -52,11 +56,12 @@ export async function connectCodex() {
     write = (msg) => ws.send(JSON.stringify(msg))
     rpc.close = () => ws.close()
   } else {
-    const child = spawn(
+    const child = spawnAgent(
       process.env.AI_EYE_CODEX_BIN || 'codex',
-      ['app-server', '--stdio'],
+      ['app-server', '--listen', 'stdio://'],
       { stdio: ['pipe', 'pipe', 'ignore'] }
     )
+    const closed = new Promise((resolve) => child.once('close', resolve))
     child.once('error', (e) =>
       lost(
         new Error(
@@ -72,9 +77,15 @@ export async function connectCodex() {
     child.stdin.on('error', lost)
     createInterface({ input: child.stdout }).on('line', receive)
     write = (msg) => child.stdin.write(JSON.stringify(msg) + '\n')
-    rpc.close = () => {
+    rpc.close = async () => {
       child.stdin.end()
-      child.kill()
+      // Let the agent release its session writer before stopping its launcher.
+      const timeout = setTimeout(() => child.kill(), 2500)
+      try {
+        await closed
+      } finally {
+        clearTimeout(timeout)
+      }
     }
   }
   rpc.request = (method, params) =>
@@ -132,12 +143,12 @@ export async function connectCodex() {
   try {
     await rpc.request('initialize', {
       clientInfo: { name: 'ai_eye', title: 'AI Eye', version: '0.5.0' },
-      capabilities: null
+      capabilities: { experimentalApi: true }
     })
     write({ method: 'initialized' })
     return rpc
   } catch (error) {
-    rpc.close()
+    await rpc.close()
     throw error
   }
 }

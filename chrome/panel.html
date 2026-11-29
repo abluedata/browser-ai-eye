@@ -84,6 +84,77 @@
             Codex
           </button>
         </div>
+        <section id="pi-setup" class="pi-setup" aria-label="本机 Pi">
+          <div class="pi-actions">
+            <button
+              type="button"
+              id="pi-new-toggle"
+              class="primary"
+              aria-controls="pi-new-form"
+              aria-expanded="false"
+            >新建 Pi 会话</button>
+            <button
+              type="button"
+              id="pi-provider-toggle"
+              aria-controls="pi-provider-form"
+              aria-expanded="false"
+            >供应商配置</button>
+          </div>
+          <p id="pi-setup-status" class="pi-hint" role="status"></p>
+          <form id="pi-new-form" hidden>
+            <fieldset class="pi-fields">
+              <label for="pi-provider">模型供应商</label>
+              <select id="pi-provider"></select>
+              <label for="pi-project">
+                工作目录 <small>留空使用 AI Eye 项目目录</small>
+              </label>
+              <input
+                id="pi-project"
+                maxlength="4096"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button class="primary" type="submit">启动会话</button>
+            </fieldset>
+          </form>
+          <form id="pi-provider-form" hidden autocomplete="off">
+            <fieldset class="pi-fields">
+              <label id="pi-profile-label" for="pi-profile" hidden>编辑供应商</label>
+              <select id="pi-profile" hidden></select>
+              <label for="pi-provider-name">名称</label>
+              <input id="pi-provider-name" maxlength="80" required />
+              <label for="pi-protocol">接口协议</label>
+              <select id="pi-protocol">
+                <option value="openai-completions">OpenAI Chat Completions</option>
+                <option value="openai-responses">OpenAI Responses</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+              <label for="pi-base-url">API 基础地址</label>
+              <input
+                id="pi-base-url"
+                type="url"
+                maxlength="2048"
+                spellcheck="false"
+                required
+              />
+              <label for="pi-model">模型 ID</label>
+              <input id="pi-model" maxlength="200" spellcheck="false" required />
+              <label for="pi-api-key">API Key <small id="pi-key-hint"></small></label>
+              <input
+                id="pi-api-key"
+                type="password"
+                maxlength="4096"
+                spellcheck="false"
+              />
+              <button class="primary" type="submit">保存供应商</button>
+            </fieldset>
+          </form>
+        </section>
+        <p id="picker-error" class="error" role="alert"></p>
+        <p id="host-help" class="setup-lead" hidden>
+          在 AI Eye 项目目录执行 <code>npm ci</code> 和
+          <code>npm run install:host</code>，再点刷新。
+        </p>
         <div class="picker-search">
           <label class="sr" for="session-search">搜索本机会话</label>
           <input
@@ -104,11 +175,6 @@
         </div>
         <div id="session-results" role="group" aria-label="搜索结果"></div>
         <button type="button" id="session-more" hidden>更多会话</button>
-        <p id="picker-error" class="error" role="alert"></p>
-        <p id="host-help" class="setup-lead" hidden>
-          在 AI Eye 项目目录执行 <code>npm ci</code> 和
-          <code>npm run install:host</code>，再点刷新。
-        </p>
         <div id="manual-pair">
           <form id="pair-form">
             <label for="pair-code">使用 Pi 终端的 /ai-eye 配对码</label>
@@ -141,7 +207,7 @@
               <span id="session-mode" class="mode-pill" hidden></span>
             </div>
           </div>
-          <button type="button" id="switch-session" title="选择本机会话">
+          <button type="button" id="switch-session">
             切换会话
           </button>
           <button type="button" id="disconnect" class="quiet">断开</button>
@@ -177,12 +243,13 @@
               id="preview"
               tabindex="0"
               role="group"
-              aria-label="待发送截图预览，拖动框选局部或按 Enter 打开键盘裁剪"
+              aria-label="截图预览，拖动框选局部或按 Enter 打开键盘裁剪"
+              aria-describedby="shot-title"
             >
               <img
                 id="shot"
                 draggable="false"
-                alt="待发送的截图，拖动框选可裁剪"
+                alt="截图内容"
               />
               <span id="selection" hidden
                 ><span id="selection-size" class="selection-size"></span

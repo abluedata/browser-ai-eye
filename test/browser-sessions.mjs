@@ -1,8 +1,8 @@
 // Real local agents, native messaging and an isolated Chrome profile. All model traffic uses the fixture.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,26 +10,41 @@ import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
-import { installHost } from '../host/install.mjs'
+import {
+  installHost,
+  registerWindowsHost,
+  unpackedExtensionId,
+  windowsHostKeys
+} from '../host/install.mjs'
 import { connectCodex } from '../host/codex-client.mjs'
+import { piProject, piRpcCommand } from '../host/pi.mjs'
+import { spawnAgent } from '../host/process.mjs'
 
+const windows = process.platform === 'win32'
+const channel = process.env.AI_EYE_TEST_BROWSER || 'chrome'
 const scratch = await mkdtemp(join(tmpdir(), 'eye-picker-'))
 const piDir = join(scratch, 'pi'),
   codexDir = join(scratch, 'codex'),
   liveDir = join(scratch, 'live')
 const project = join(scratch, '订单-demo'),
   profile = join(scratch, 'browser')
-const chromeDir = fileURLToPath(new URL('../chrome', import.meta.url))
+const extensionDir = fileURLToPath(new URL('../chrome', import.meta.url))
+const chromeDir = windows ? join(scratch, '浏览器扩展') : extensionDir
+const fixtureHost = windows
+  ? 'local.ai_eye.test_' + crypto.randomUUID().replaceAll('-', '')
+  : null
 const extension = fileURLToPath(new URL('../pi/index.ts', import.meta.url))
 const env = {
   ...process.env,
   HOME: scratch,
   CODEX_HOME: codexDir,
+  NO_PROXY: [process.env.NO_PROXY, '127.0.0.1', 'localhost'].filter(Boolean).join(','),
   PI_CODING_AGENT_DIR: piDir,
   PI_OFFLINE: '1',
   AI_EYE_RUNTIME_DIR: liveDir
 }
 const requests = []
+const routes = []
 const childProcesses = []
 let browser, control, codexTurn, panel
 const logs = []
@@ -48,9 +63,12 @@ const httpModel = http.createServer(async (req, res) => {
     return
   }
   requests.push(data)
+  routes.push({ path: req.url, authorization: req.headers.authorization })
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const codex = !!data.input
-  const answer = codex ? 'Codex fixture answer' : 'Pi fixture answer'
+  const answer = req.url === '/v1/responses'
+    ? 'Codex fixture answer'
+    : 'Pi fixture answer'
   if (codex) {
     const id = 'resp_' + crypto.randomUUID()
     const msg = {
@@ -94,7 +112,16 @@ const httpModel = http.createServer(async (req, res) => {
     emit('response.completed', { response })
   } else {
     for (const choice of [
-      { delta: { role: 'assistant', content: answer }, finish_reason: null },
+      {
+        delta: {
+          role: 'assistant',
+          content: answer,
+          ...(req.url === '/deepseek/chat/completions' && {
+            reasoning_content: 'Fixture reasoning'
+          })
+        },
+        finish_reason: null
+      },
       { delta: {}, finish_reason: 'stop' }
     ])
       res.write(
@@ -122,7 +149,7 @@ async function until(check, label, max = 22000) {
   throw Error('Timed out: ' + label)
 }
 function run(command, args) {
-  const proc = spawn(command, args, {
+  const proc = spawnAgent(command, args, {
     env,
     cwd: project,
     stdio: ['pipe', 'pipe', 'pipe']
@@ -132,9 +159,7 @@ function run(command, args) {
   return proc
 }
 async function startPi(id, title, questions) {
-  const proc = run('pi', [
-    '--mode',
-    'rpc',
+  const [command, args] = piRpcCommand([
     '--offline',
     '-e',
     extension,
@@ -144,7 +169,8 @@ async function startPi(id, title, questions) {
     title,
     '--model',
     'fixture/eye-text'
-  ])
+  ], '')
+  const proc = run(command, args)
   let settled = false
   createInterface({ input: proc.stdout }).on('line', (line) => {
     try {
@@ -227,18 +253,22 @@ try {
   const exited = once(saved, 'exit')
   saved.stdin.end()
   await exited
-  const sock = join(codexDir, 'app-server-control', 'app-server-control.sock')
-  const daemon = run('codex', ['app-server', '--listen', 'unix://' + sock])
-  daemon.stdout.resume()
-  await until(
-    () =>
-      stat(sock).then(
-        (s) => s.isSocket(),
-        () => false
-      ),
-    'Codex local socket'
-  )
+  let daemon
+  if (!windows) {
+    const sock = join(codexDir, 'app-server-control', 'app-server-control.sock')
+    daemon = run('codex', ['app-server', '--listen', 'unix://' + sock])
+    daemon.stdout.resume()
+    await until(
+      () =>
+        stat(sock).then(
+          (s) => s.isSocket(),
+          () => false
+        ),
+      'Codex local socket'
+    )
+  }
   process.env.CODEX_HOME = codexDir
+  process.env.NO_PROXY = env.NO_PROXY
   control = await connectCodex()
   const created = await control.request('thread/start', { cwd: project })
   const id = created.thread.id
@@ -266,42 +296,66 @@ try {
     threadId: id,
     name: '采购代码 Codex'
   })
+  if (windows) {
+    await control.close()
+    control = null
+  }
   const launchEnv = Object.fromEntries(
     [
       'HOME',
       'CODEX_HOME',
+      'NO_PROXY',
       'PI_CODING_AGENT_DIR',
       'PI_OFFLINE',
       'AI_EYE_RUNTIME_DIR'
     ].map((k) => [k, env[k]])
   )
+  // Windows looks up native hosts in the registry. Use an isolated host name
+  // so this test can run alongside a user's AI Eye installation.
+  if (fixtureHost) {
+    await cp(extensionDir, chromeDir, { recursive: true })
+    const workerPath = join(chromeDir, 'worker.js')
+    const source = await readFile(workerPath, 'utf8')
+    await writeFile(workerPath, source.replace('local.ai_eye.sessions', fixtureHost))
+  }
   const { id: extensionId } = await installHost({
-    home: scratch,
+    home: join(scratch, '本机连接器'),
     browserDirs: [profile],
+    extensionId: unpackedExtensionId(await realpath(chromeDir)),
     launchEnv
   })
-  browser = await chromium.launchPersistentContext(profile, {
-    channel: process.env.AI_EYE_TEST_BROWSER || 'chrome',
-    headless: true,
-    viewport: { width: 340, height: 840 },
-    env,
-    ignoreDefaultArgs: ['--disable-extensions'],
-    args: [
-      '--load-extension=' + chromeDir,
-      '--disable-extensions-except=' + chromeDir,
-      '--disable-features=DisableLoadExtensionCommandLineSwitch,DisableDisableExtensionsExceptCommandLineSwitch',
-      '--disable-background-networking'
-    ]
-  })
-  const worker =
-    browser.serviceWorkers()[0] || (await browser.waitForEvent('serviceworker'))
-  assert.equal(new URL(worker.url()).hostname, extensionId)
-  panel = browser.pages()[0]
-  panel.setDefaultTimeout(20000)
+  if (fixtureHost) {
+    const manifestPath = join(profile, 'NativeMessagingHosts', 'local.ai_eye.sessions.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, name: fixtureHost }))
+    await registerWindowsHost(fixtureHost, manifestPath)
+  }
   const errors = []
-  panel.on('pageerror', (error) => errors.push(error.message))
-  await panel.goto(new URL('panel.html', worker.url()).href)
-  const search = panel.locator('#session-search')
+  async function openBrowser() {
+    browser = await chromium.launchPersistentContext(profile, {
+      channel,
+      headless: true,
+      viewport: { width: 340, height: 840 },
+      env,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: [
+        '--load-extension=' + chromeDir,
+        '--disable-extensions-except=' + chromeDir,
+        '--disable-features=DisableLoadExtensionCommandLineSwitch,DisableDisableExtensionsExceptCommandLineSwitch',
+        '--disable-background-networking'
+      ]
+    })
+    const worker =
+      browser.serviceWorkers()[0] || (await browser.waitForEvent('serviceworker'))
+    assert.equal(new URL(worker.url()).hostname, extensionId)
+    panel = browser.pages()[0]
+    panel.setDefaultTimeout(20000)
+    panel.on('pageerror', (error) => errors.push(error.message))
+    await panel.goto(new URL('panel.html', worker.url()).href)
+    return worker
+  }
+  let worker = await openBrowser()
+  let search = panel.locator('#session-search')
   async function select(agent, query, target) {
     await panel.locator('[data-agent="' + agent + '"]').click()
     await search.fill(query)
@@ -370,6 +424,69 @@ try {
       'open at the latest exchange'
     )
   }
+  let deepseekId
+  for (const [protocol, preset, base, route] of [
+    ['deepseek', 'https://api.deepseek.com', '/deepseek', '/chat/completions'],
+    ['openai-completions', 'https://api.openai.com/v1', '/chat/v1', '/chat/completions'],
+    ['openai-responses', 'https://api.openai.com/v1', '/responses/v1', '/responses']
+  ]) {
+    const name = 'Fixture ' + protocol
+    const key = '!fixture$AI_EYE_TEST'
+    await panel.locator('#pi-provider-toggle').click()
+    await panel.locator('#pi-provider-form fieldset:not([disabled])').waitFor()
+    if (protocol !== 'deepseek') await panel.locator('#pi-profile').selectOption('')
+    await panel.locator('#pi-protocol').selectOption(protocol)
+    assert.equal(await panel.locator('#pi-base-url').inputValue(), preset)
+    await panel.locator('#pi-provider-name').fill(name)
+    await panel.locator('#pi-base-url').fill(new URL(base + route, url).href)
+    await panel.locator('#pi-model').fill(protocol + '-model')
+    await panel.locator('#pi-api-key').fill(key)
+    await panel.locator('#pi-provider-form button[type=submit]').click()
+    await panel.locator('#pi-new-form:not([hidden])').waitFor()
+    assert.equal(await panel.locator('#pi-api-key').inputValue(), '')
+    assert.equal(await panel.locator('#pi-project').getAttribute('placeholder'), piProject)
+    if (protocol === 'deepseek') {
+      await panel.locator('#pi-provider-toggle').click()
+      await panel.locator('#pi-provider-form fieldset:not([disabled])').waitFor()
+      assert.equal(await panel.locator('#pi-provider-name').inputValue(), name)
+      assert.equal(await panel.locator('#pi-base-url').inputValue(), new URL(base, url).href)
+      assert.equal(await panel.locator('#pi-api-key').inputValue(), '')
+      await panel.locator('#pi-provider-form button[type=submit]').click()
+      await panel.locator('#pi-new-form:not([hidden])').waitFor()
+    }
+    if (protocol !== 'deepseek') await panel.locator('#pi-project').fill(project)
+    await panel.locator('#pi-new-form button[type=submit]').click()
+    await panel.locator('#workspace:not([hidden])').waitFor()
+    assert.equal(await panel.locator('#model').textContent(), name + ' / ' + protocol + '-model')
+    assert.equal(
+      await panel.locator('#project').getAttribute('title'),
+      await realpath(protocol === 'deepseek' ? piProject : project)
+    )
+    await ask('LOCAL-' + protocol, 'Pi fixture answer')
+    assert.deepEqual(routes.at(-1), { path: base + route, authorization: 'Bearer ' + key })
+    assert.equal(requests.at(-1).model, protocol + '-model')
+    assert.ok(!JSON.stringify(requests.at(-1)).includes(key))
+    if (protocol === 'deepseek') {
+      await ask('LOCAL-DEEPSEEK-FOLLOWUP', 'Pi fixture answer')
+      assert.ok(requests.at(-1).thinking)
+      assert.ok(requests.at(-1).messages.some((m) => m.reasoning_content === 'Fixture reasoning'))
+      deepseekId = await panel.evaluate(async () => {
+        const { id } = await chrome.windows.getCurrent()
+        const key = 'aiEyePair:' + id
+        return (await chrome.storage.session.get(key))[key].sessionId
+      })
+    }
+    await panel.locator('#switch-session').click()
+  }
+  await browser.close()
+  worker = await openBrowser()
+  search = panel.locator('#session-search')
+  await select('pi', deepseekId, deepseekId)
+  await expectHistory(['LOCAL-deepseek', 'LOCAL-DEEPSEEK-FOLLOWUP'])
+  await ask('LOCAL-DEEPSEEK-RESTORED', 'Pi fixture answer')
+  assert.equal(routes.at(-1).path, '/deepseek/chat/completions')
+  assert.match(JSON.stringify(requests.at(-1).messages), /LOCAL-DEEPSEEK-FOLLOWUP/)
+  await panel.locator('#switch-session').click()
   const beforeRead = requests.length
   await select('pi', '库存', liveId)
   await expectHistory(['PI-LIVE-MARKER'])
@@ -447,7 +564,7 @@ try {
   assert.doesNotMatch(text, /data:image|input_image/)
   await panel
     .locator('#question')
-    .press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    .press(windows ? 'Alt+k' : process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
   await select('pi', '库存', liveId)
   await expectHistory([
     'PI-LIVE-MARKER',
@@ -478,11 +595,17 @@ try {
   )
   assert.match(history, /PI-SAVED-MARKER/)
   assert.doesNotMatch(history, /PI-LIVE-MARKER|CODEX-ONLY-MARKER/)
-  const daemonExit = once(daemon, 'exit')
-  control.close()
-  daemon.kill()
-  await daemonExit
-  await panel.locator('#switch-session').click()
+  if (daemon) {
+    const daemonExit = once(daemon, 'exit')
+    control.close()
+    daemon.kill()
+    await daemonExit
+    await panel.locator('#switch-session').click()
+  } else {
+    await browser.close()
+    await openBrowser()
+    search = panel.locator('#session-search')
+  }
   await select('codex', id, id)
   await expectHistory([...codexQuestions, 'CODEX-PANEL-QUESTION'].slice(-20))
   const ocr = panel
@@ -503,8 +626,8 @@ try {
   assert.deepEqual(errors, [])
   console.log(
     'PASS ' +
-      (process.env.AI_EYE_TEST_BROWSER || 'chrome') +
-      ' native messaging · live/saved Pi and Codex · restored terminal and browser turns, pagination, scroll anchoring, OCR history, drafts and reconnect'
+      channel +
+      ' native messaging · bundled Pi · custom OpenAI Chat Completions, OpenAI Responses and DeepSeek · session history, drafts, OCR and reconnect'
   )
 } catch (e) {
   console.error('Isolated fixture:', logs.slice(-4).join('').slice(-650))
@@ -520,8 +643,16 @@ try {
   throw e
 } finally {
   await browser?.close()
-  control?.close()
+  await control?.close()
   for (const p of childProcesses) if (p.exitCode === null) p.kill()
+  if (fixtureHost) {
+    for (const key of windowsHostKeys(fixtureHost)) {
+      spawnSync('reg.exe', ['delete', key, '/f'], {
+        stdio: 'ignore',
+        windowsHide: true
+      })
+    }
+  }
   httpModel.closeAllConnections()
   httpModel.close()
   await rm(scratch, {

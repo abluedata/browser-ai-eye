@@ -170,11 +170,16 @@ export function formatProjectName(cwd) {
 /**
  * Return platform-appropriate shortcut hints for panel copy and tooltips.
  */
-export function shortcutHints(isMac) {
+export function shortcutHints(isMac, isWindows = false) {
+  const captureKey = isWindows ? 'Alt+C' : 'Alt+Shift+S'
+  const searchKey = isMac ? 'Meta+K' : isWindows ? 'Alt+K' : 'Control+K'
   return {
-    openPanel: isMac ? 'Option+Shift+U' : 'Alt+Shift+U',
-    capture: isMac ? 'Option+Shift+S' : 'Alt+Shift+S',
-    captureCompact: isMac ? '⌥⇧S' : 'Alt+Shift+S',
+    openPanel: isMac ? 'Option+Shift+U' : isWindows ? 'Alt+U' : 'Alt+Shift+U',
+    search: isMac ? '⌘K' : isWindows ? searchKey : 'Ctrl+K',
+    searchKey,
+    capture: isMac ? 'Option+Shift+S' : captureKey,
+    captureCompact: isMac ? '⌥⇧S' : captureKey,
+    captureKey,
     send: 'Enter',
     newline: 'Shift+Enter',
     stop: 'Esc'

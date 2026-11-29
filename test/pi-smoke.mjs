@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
-import { spawn, execFileSync } from 'node:child_process'
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
+import { piRpcCommand } from '../host/pi.mjs'
+import { spawnAgent } from '../host/process.mjs'
 
 const scratch = await mkdtemp(join(tmpdir(), 'ai-eye-test-'))
 const example =
@@ -128,17 +129,14 @@ try {
     PATH: process.env.PATH,
     HOME: scratch,
     PI_CODING_AGENT_DIR: agentDir,
+    AI_EYE_RUNTIME_DIR: join(scratch, 'live'),
     PI_OFFLINE: '1'
   }
-  // Upgrade the installed package on disk while its old bridge is live.
+  // Replace a loaded bridge on disk and exercise Pi's extension reload.
   const pkg = join(scratch, 'ai-eye')
   await cp(new URL('../pi/', import.meta.url), join(pkg, 'pi'), {
     recursive: true
   })
-  await cp(
-    new URL('../package.json', import.meta.url),
-    join(pkg, 'package.json')
-  )
   const bridgeFile = join(pkg, 'pi', 'bridge.ts')
   const currentBridge = await readFile(bridgeFile)
   await writeFile(
@@ -154,27 +152,20 @@ try {
     pi.registerCommand('fixture-reload', { handler: async (_, ctx) => { await ctx.reload() } })
   }`
   )
-  execFileSync('pi', ['install', pkg], { cwd: project, env, stdio: 'pipe' })
-  child = spawn(
-    'pi',
-    [
-      '-e',
-      reloadHelper,
-      '--mode',
-      'rpc',
-      '--offline',
-      '--no-session',
-      '--no-skills',
-      '--no-context-files',
-      '--model',
-      'fixture/local-vision'
-    ],
-    {
-      cwd: project,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe']
-    }
-  )
+  const [command, args] = piRpcCommand([
+    '-e', join(pkg, 'pi', 'index.ts'),
+    '-e', reloadHelper,
+    '--offline',
+    '--no-session',
+    '--no-skills',
+    '--no-context-files',
+    '--model', 'fixture/local-vision'
+  ], '')
+  child = spawnAgent(command, args, {
+    cwd: project,
+    env,
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
   child.on('error', (e) => {
     lastError = e.message
   })
@@ -202,7 +193,7 @@ try {
       events.some(
         (e) => e.type === 'response' && e.id === 'reload' && e.success
       ),
-    'reload installed package'
+    'reload Pi extension'
   )
   prompt('start', '/ai-eye')
   const pairing = await until(
@@ -312,12 +303,12 @@ try {
   )
   await assert.rejects(() => api('/state'))
   console.log(
-    'PASS: installed Pi · existing terminal history · OCR text for vision model · native stdio MCP · follow-up · disconnect'
+    'PASS: project-local Pi · existing terminal history · OCR text for vision model · native stdio MCP · follow-up · disconnect'
   )
 } finally {
   if (child && child.exitCode == null && child.pid) {
-    const exited = once(child, 'exit')
-    child.kill('SIGTERM')
+    const exited = once(child, 'close')
+    child.stdin.end()
     const force = setTimeout(() => child.kill('SIGKILL'), 2500)
     await exited
     clearTimeout(force)

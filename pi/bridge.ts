@@ -4,7 +4,7 @@ import { historyPage, piTranscript } from './history.ts'
 
 const maxTurns = 24
 
-export async function startBridge({ context, send }) {
+export async function startBridge({ context, send, providerName = (id) => id }) {
   const turns = []
   let active = null
   let startupTimer
@@ -104,7 +104,7 @@ export async function startBridge({ context, send }) {
     const ctx = context()
     if (active || !ctx.isIdle() || ctx.hasPendingMessages())
       fail(409, 'Pi 正在处理其他消息，请稍后发送')
-    if (!ctx.model) fail(422, '请先在 Pi 中选择模型')
+    if (!ctx.model) fail(422, '请在 Pi 终端选择模型，或在侧栏配置供应商后新建会话')
   }
 
   function ask(body) {
@@ -168,7 +168,7 @@ export async function startBridge({ context, send }) {
       return {
         ...info(),
         model: ctx.model?.id || '',
-        provider: ctx.model?.provider || '',
+        provider: providerName(ctx.model?.provider || ''),
         imageMode: ctx.model ? 'ocr' : null,
         acceptsOcrText: true,
         historyVersion: ctx.sessionManager?.getLeafId() ?? 'empty',

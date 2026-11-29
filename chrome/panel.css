@@ -1311,6 +1311,59 @@ textarea {
   color: var(--on-ink);
   border-color: var(--ink);
 }
+.pi-setup {
+  margin-bottom: 12px;
+}
+.pi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pi-actions button {
+  min-height: 36px;
+}
+.pi-actions button[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+.pi-fields {
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+  margin: 8px 0 0;
+  padding: 10px 0 12px;
+  border: 0;
+  border-block: 1px solid var(--line);
+}
+.pi-fields label:not(:first-child),
+.pi-fields button {
+  margin-top: 4px;
+}
+.pi-fields label small,
+.pi-hint {
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+}
+.pi-fields input,
+.pi-fields select {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: var(--fs-ui);
+}
+.pi-fields select {
+  width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pi-hint {
+  margin: 4px 0 0;
+}
+.pi-hint:empty {
+  display: none;
+}
 .picker-search input {
   min-width: 0;
   flex: 1;

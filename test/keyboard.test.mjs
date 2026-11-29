@@ -36,3 +36,28 @@ test('capture uses the physical S key on macOS and Escape respects the input met
     undefined
   )
 })
+
+test('Windows search and capture use Alt without Shift and respect IME input', () => {
+  for (const [letter, action] of [['K', 'search'], ['C', 'capture']]) {
+    const event = { key: letter.toLowerCase(), code: 'Key' + letter, altKey: true }
+    assert.equal(panelShortcut(event, true, true), action)
+    for (const modifiers of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+      { defaultPrevented: true }
+    ]) {
+      assert.equal(panelShortcut({ ...event, ...modifiers }, true, true), undefined)
+    }
+  }
+  assert.equal(
+    panelShortcut({ key: 'S', code: 'KeyS', altKey: true, shiftKey: true }, true, true),
+    undefined
+  )
+  const key = { key: 'k', code: 'KeyK' }
+  assert.equal(panelShortcut({ ...key, ctrlKey: true }, false, true), undefined)
+  assert.equal(panelShortcut({ ...key, ctrlKey: true }, false), 'search')
+  assert.equal(panelShortcut({ ...key, metaKey: true }, false), 'search')
+})
